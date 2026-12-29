@@ -18,6 +18,14 @@ private func mayStillRun(_ process: Int) -> String {
         + "running."
 }
 
+/// The end of the message when opening the app again reached another copy, with this number or none.
+private func reachedAnother(_ process: pid_t?) -> String {
+    " again reached another copy (\(process.map { "process \($0)" } ?? "no process number")), not the one that this "
+        + "check launched (process 100)."
+}
+
+private let leftAlone = " Nothing shows that the check started that copy, so it was left alone."
+
 @Suite("Launch check") @MainActor
 struct LaunchCheckTests {
     let mac = PretendMac()
@@ -110,8 +118,30 @@ struct LaunchCheckTests {
         mac.otherCopy = other
         if wasRunning { mac.alreadyRunning = [200] }
         let failure = try #require(try await mac.failure(noWindow))
-        #expect(failure.hasSuffix(" again reached process 200, not process 100, which this check launched."))
+        #expect(failure.hasSuffix(reachedAnother(200) + (wasRunning ? leftAlone : "")))
         #expect(other.wasAsked == !wasRunning && mac.app.wasAsked)
+    }
+
+    @Test("Another copy isn't taken for the launched one or quit when its number is missing or the same",
+          arguments: [pid_t(-1), 0, 100])
+    func reachesUnprovenCopy(process: pid_t) async throws {
+        let other = PretendApp(mac.clock, process: process)
+        mac.otherCopy = other
+        let failure = try #require(try await mac.failure(noWindow))
+        #expect(failure.hasSuffix(reachedAnother(process > 0 ? process : nil) + leftAlone))
+        #expect(!other.wasAsked && !other.wasForced)
+        // The launched copy is still known to be the check's own.
+        #expect(mac.app.wasAsked && !mac.app.wasForced)
+    }
+
+    @Test("Another object that stands for the launched copy counts as that copy, whatever number it gives",
+          arguments: [pid_t(100), -1])
+    func reachesSameCopy(process: pid_t) async throws {
+        let same = PretendApp(mac.clock, process: process, sameCopyAs: mac.app)
+        mac.otherCopy = same
+        let failure = try await mac.failure(noWindow)
+        #expect(failure == nil)
+        #expect(mac.openings == 1 && mac.app.wasAsked && !same.wasAsked)
     }
 
     @Test("Without a complete list of what runs, the app isn't opened again, and the other copy stays as it is",
@@ -133,8 +163,7 @@ struct LaunchCheckTests {
         other.endsWhenForced = false
         mac.otherCopy = other
         let failure = try #require(try await mac.failure(noWindow))
-        #expect(failure.hasSuffix(" again reached process 200, not process 100, which this check launched. "
-            + mayStillRun(200)))
+        #expect(failure.hasSuffix(reachedAnother(200) + " " + mayStillRun(200)))
         #expect(other.wasForced && mac.app.wasAsked && !mac.app.wasForced)
     }
 
@@ -145,8 +174,7 @@ struct LaunchCheckTests {
         mac.otherCopy = other
         if wasRunning { mac.alreadyRunning = [200] }
         let failure = await #expect(throws: Failure.self) { try await mac.check(noWindow, framework: framework) }
-        let mismatch = " again reached process 200, not process 100, which this check launched."
-        #expect(failure?.description.hasSuffix(mismatch) == true)
+        #expect(failure?.description.hasSuffix(reachedAnother(200) + (wasRunning ? leftAlone : "")) == true)
         let expected = ["-ApplePersistenceIgnoreState", "YES"]
             + (framework == "Sparkle.framework" ? ["-SUEnableAutomaticChecks", "NO"] : [])
         #expect(mac.arguments == [expected, expected])
@@ -223,6 +251,19 @@ struct LaunchCheckTests {
         mac.app.bundleIdentifier = identifier
         #expect(try await mac.failure(rule)?.contains(" reached process 100, which was already running") == true)
         #expect(!mac.app.wasAsked && !mac.app.wasForced && mac.openings == 0)
+    }
+
+    @Test("A launched copy without a process number fails and is left alone, even one that follows its window rule",
+          arguments: [window, noWindow], [pid_t(-1), 0])
+    func launchWithoutProcessNumber(rule: WindowRule, process: pid_t) async throws {
+        let mac = PretendMac(process: process)
+        if rule == window { mac.app.windows = [(.zero, sized(800, 600))] }
+        let failure = try #require(try await mac.failure(rule))
+        #expect(failure.hasPrefix("Launching ") && failure.hasSuffix(
+            " gave a copy without a process number. Nothing shows that the check started that copy, so it was left "
+                + "alone. It may still be running."))
+        #expect(mac.launches == 1 && mac.openings == 0)
+        #expect(!mac.app.wasAsked && !mac.app.wasForced)
     }
 
     @Test("Without a window list there is nothing to pass on", arguments: [window, noWindow])
@@ -317,6 +358,39 @@ struct LaunchCheckTests {
         #expect(failure == (takes == 9_900 ? nil : "an.app wasn't seen to end within 10 seconds of a quit request. "
             + "The check first saw that it had ended after that."))
         #expect(mac.app.wasAsked && !mac.app.wasForced)
+    }
+
+    @Test("An app that ends without having got the quit request fails, because it may have ended by itself",
+          arguments: [0, 5_000, 10_000])
+    func endsUnasked(after time: Int) async throws {
+        mac.app.windows = [(.zero, sized(800, 600))]
+        mac.app.getsRequest = false
+        mac.app.endsUnasked = .milliseconds(time)
+        #expect(try await mac.failure(window) == "macOS didn't deliver the quit request to an.app, which ended all the "
+            + "same. It may have ended by itself, so nothing shows that it quits when it is asked to.")
+        #expect(mac.app.wasAsked && !mac.app.wasForced)
+    }
+
+    @Test("An app that doesn't get the quit request and goes on running has 10 seconds too, and is then forced to end",
+          arguments: [true, false])
+    func survivesUndeliveredRequest(endsWhenForced: Bool) async throws {
+        mac.app.windows = [(.zero, sized(800, 600))]
+        mac.app.getsRequest = false
+        mac.app.endsWhenForced = endsWhenForced
+        #expect(try await mac.failure(window) == "an.app didn't end within 10 seconds of a quit request"
+            + (endsWhenForced ? ", so it was forced to." : ". " + mayStillRun(100)))
+        #expect(mac.app.wasForced && mac.clock.now.time >= .seconds(10))
+    }
+
+    @Test("What failed first is still reported when the quit request isn't delivered", arguments: [true, false])
+    func undeliveredRequestAfterFailure(endsAtOnce: Bool) async throws {
+        mac.app.windows = [(.zero, sized(800, 600))]
+        mac.app.getsRequest = false
+        mac.app.endsUnasked = endsAtOnce ? Duration.zero : nil
+        mac.app.endsWhenForced = false
+        #expect(try await mac.failure(noWindow) == "an.app showed a 800 by 600 window on screen at its launch, and "
+            + "should show none." + (endsAtOnce ? "" : " " + mayStillRun(100)))
+        #expect(mac.app.wasAsked && mac.app.wasForced == !endsAtOnce)
     }
 
     @Test("A copy that survives both requests is reported, and never as one that ended")

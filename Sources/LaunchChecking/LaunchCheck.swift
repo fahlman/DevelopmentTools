@@ -12,7 +12,7 @@ package func explain(_ error: any Error) -> String {
 ///
 /// The bundle must have the expected identifier before it is launched, and the process macOS starts must have it too,
 /// so another app can't answer for this one. Other copies of the app may be running. The check looks only at the copy
-/// it launched, and never quits a copy it didn't start.
+/// it launched, and never quits a copy unless something shows that it started that one.
 package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
     /// How long the app may take to finish launching, and to open a window that is required.
     static var launchLimit: Duration { .seconds(15) }
@@ -28,6 +28,22 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
         self.options = options
         self.desktop = desktop
         self.clock = clock
+    }
+
+    /// A copy that an opening by the check has started. The check looks at and quits only such a copy, so it can't
+    /// touch one that nothing shows to be its own.
+    @MainActor private struct OwnCopy {
+        let app: Mac.App
+        /// Its number from when it started, because macOS may give none any more once the app has ended.
+        let process: pid_t
+
+        /// Nil for a copy that was already running before the opening, and for one without a number, since the numbers
+        /// of those that were running can't tell whether it was one of them.
+        init?(_ app: Mac.App, startedAfter alreadyRunning: Set<pid_t>) {
+            guard let process = app.process, !alreadyRunning.contains(process) else { return nil }
+            self.app = app
+            self.process = process
+        }
     }
 
     /// Returns what the check saw, or throws what was wrong. Either way, and when it is cancelled, it has quit the copy
@@ -49,24 +65,30 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
         do { app = try await desktop.launch(options.app, arguments: arguments) } catch {
             throw Failure("Could not launch \(path): \(error.localizedDescription)")
         }
-        // From here on the check quits this process, so it must be one that the launch started.
-        guard !alreadyRunning.contains(app.processIdentifier) else {
-            throw Failure("Launching \(path) reached process \(app.processIdentifier), which was already running, so "
-                          + "the check left it alone. Quit that copy first.")
+        guard let copy = OwnCopy(app, startedAfter: alreadyRunning) else {
+            guard let process = app.process else {
+                throw Failure("Launching \(path) gave a copy without a process number. Nothing shows that the check "
+                              + "started that copy, so it was left alone. It may still be running.")
+            }
+            throw Failure("Launching \(path) reached process \(process), which was already running, so the check left "
+                          + "it alone. Quit that copy first.")
         }
         let seen: String
-        do { seen = try await inspect(app) } catch { throw await end(app, after: error) }
+        do { seen = try await inspect(copy) } catch { throw await end(copy, after: error) }
         let late = "\(identifier) didn't end within 10 seconds of a quit request"
-        switch await quit(app, clock: clock) {
+        switch await quit(copy.app, clock: clock) {
         case .whenAsked:
             // NSRunningApplication gives no exit status, so this is all the quit shows.
-            return "\(identifier) (process \(app.processIdentifier)) \(seen), and ended within 10 seconds of a quit "
-                + "request. The check can't see its exit status."
+            return "\(identifier) (process \(copy.process)) \(seen), and ended within 10 seconds of a quit request. "
+                + "The check can't see its exit status."
+        case .unasked:
+            throw Failure("macOS didn't deliver the quit request to \(identifier), which ended all the same. It may "
+                          + "have ended by itself, so nothing shows that it quits when it is asked to.")
         case .late:
             throw Failure("\(identifier) wasn't seen to end within 10 seconds of a quit request. The check first saw "
                           + "that it had ended after that.")
         case .whenForced: throw Failure("\(late), so it was forced to.")
-        case .unconfirmed: throw Failure("\(late). \(mayStillRun(app))")
+        case .unconfirmed: throw Failure("\(late). \(mayStillRun(copy))")
         }
     }
 
@@ -88,19 +110,19 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
 
     /// Ends a copy that the check started, once `problem` has stopped the check. Returns what to throw: the problem
     /// and, if nothing showed that the copy ended, that it may still be running.
-    @MainActor private func end(_ app: Mac.App, after problem: any Error) async -> any Error {
-        guard await quit(app, clock: clock) == .unconfirmed else { return problem }
-        return Failure("\(explain(problem)) \(mayStillRun(app))")
+    @MainActor private func end(_ copy: OwnCopy, after problem: any Error) async -> any Error {
+        guard await quit(copy.app, clock: clock) == .unconfirmed else { return problem }
+        return Failure("\(explain(problem)) \(mayStillRun(copy))")
     }
 
-    @MainActor private func mayStillRun(_ app: Mac.App) -> String {
-        "Process \(app.processIdentifier), which the check started, didn't end within 5 seconds of being forced to, so "
-            + "it may still be running."
+    @MainActor private func mayStillRun(_ copy: OwnCopy) -> String {
+        "Process \(copy.process), which the check started, didn't end within 5 seconds of being forced to, so it may "
+            + "still be running."
     }
 
     /// Checks the launched copy, and returns what it did as the end of a sentence about it.
-    @MainActor private func inspect(_ app: Mac.App) async throws -> String {
-        let identifier = options.identifier
+    @MainActor private func inspect(_ copy: OwnCopy) async throws -> String {
+        let app = copy.app, identifier = options.identifier
         guard app.bundleIdentifier == identifier else {
             throw Failure("The launched process is \(app.bundleIdentifier ?? "an app without an identifier"), "
                           + "not \(identifier).")
@@ -112,7 +134,7 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
 
         switch options.rule {
         case .required(let minimum):
-            let last = try await look(for: minimum, in: app, until: deadline)
+            let last = try await look(for: minimum, in: copy, until: deadline)
             guard let window = last.window else {
                 throw Failure(app.isTerminated ? "\(identifier) ended before it opened its window."
                     : "\(identifier) opened no window of at least \(minimum.words) within 15 seconds. Its windows: "
@@ -125,9 +147,9 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
             guard !app.isTerminated else { throw Failure("\(identifier) ended after it opened its window.") }
             return "opened a \(window)"
         case .forbidden(let minimum):
-            try await expectNoWindow(minimum, in: app, "at its launch")
-            try await reopen(app)
-            try await expectNoWindow(minimum, in: app, "when it was opened again")
+            try await expectNoWindow(minimum, in: copy, "at its launch")
+            try await reopen(copy)
+            try await expectNoWindow(minimum, in: copy, "when it was opened again")
             return "opened no window of \(minimum.words) or more in the 3 seconds after its launch or in the 3 seconds "
                 + "after it was opened again"
         }
@@ -144,13 +166,13 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
         return false
     }
 
-    @MainActor private func expectNoWindow(_ minimum: CGSize, in app: Mac.App, _ moment: String) async throws {
+    @MainActor private func expectNoWindow(_ minimum: CGSize, in copy: OwnCopy, _ moment: String) async throws {
         // A window counts here even when the last look came late: it shouldn't be there then either.
-        let last = try await look(for: minimum, in: app, until: clock.now.advanced(by: Self.watch))
+        let last = try await look(for: minimum, in: copy, until: clock.now.advanced(by: Self.watch))
         if let window = last.window {
             throw Failure("\(options.identifier) showed a \(window) \(moment), and should show none.")
         }
-        if app.isTerminated { throw Failure("\(options.identifier) ended \(moment).") }
+        if copy.app.isTerminated { throw Failure("\(options.identifier) ended \(moment).") }
     }
 
     /// What the last look at an app's windows showed.
@@ -164,17 +186,17 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
 
     /// Looks for a window at least this big, at once and then again until there is one, the app ends or the time is up.
     /// The last look is never before the deadline unless one of the other two stopped it.
-    @MainActor private func look(for minimum: CGSize, in app: Mac.App, until deadline: Time.Instant) async throws
+    @MainActor private func look(for minimum: CGSize, in copy: OwnCopy, until deadline: Time.Instant) async throws
         -> Look {
         while true {
-            guard let windows = desktop.windows(of: app.processIdentifier) else {
+            guard let windows = desktop.windows(of: copy.process) else {
                 throw Failure("The check got no window list, so it couldn't look for \(options.identifier)'s windows. "
                               + "That isn't a pass: it looked at nothing. macOS gives no window list outside a desktop "
                               + "session.")
             }
             let now = clock.now
             let window = windows.first { $0.isAtLeast(minimum) }
-            if window != nil || app.isTerminated || now >= deadline {
+            if window != nil || copy.app.isTerminated || now >= deadline {
                 return Look(window: window, all: windows, inTime: now <= deadline)
             }
             try await sleep(.milliseconds(250), orUntil: deadline)
@@ -186,19 +208,22 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
         try await clock.sleep(until: min(clock.now.advanced(by: duration), deadline), tolerance: nil)
     }
 
-    /// Opens the running copy again. The opening must reach that copy.
-    @MainActor private func reopen(_ app: Mac.App) async throws {
+    /// Opens the launched copy again. The opening must reach that copy.
+    @MainActor private func reopen(_ copy: OwnCopy) async throws {
         let path = options.app.path
         let alreadyRunning = try desktop.processes()
         let reopened: Mac.App
         do { reopened = try await desktop.reopen(options.app, arguments: arguments) } catch {
             throw Failure("Could not open \(path) again: \(error.localizedDescription)")
         }
-        guard reopened.processIdentifier != app.processIdentifier else { return }
-        let problem = Failure("Opening \(path) again reached process \(reopened.processIdentifier), not process "
-                              + "\(app.processIdentifier), which this check launched.")
-        // A copy this opening started is the check's to end. One that was already running isn't.
-        guard !alreadyRunning.contains(reopened.processIdentifier) else { throw problem }
-        throw await end(reopened, after: problem)
+        guard reopened != copy.app else { return }
+        let number = reopened.process.map { "process \($0)" } ?? "no process number"
+        let problem = Failure("Opening \(path) again reached another copy (\(number)), not the one that this check "
+                              + "launched (process \(copy.process)).")
+        // A copy that this opening started is the check's to end. Any other isn't.
+        guard let other = OwnCopy(reopened, startedAfter: alreadyRunning) else {
+            throw Failure("\(problem) Nothing shows that the check started that copy, so it was left alone.")
+        }
+        throw await end(other, after: problem)
     }
 }

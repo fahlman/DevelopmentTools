@@ -145,8 +145,8 @@ struct Fixtures {
         let arguments = [fixture.app.path, "--identifier", Fixture.identifier, "--no-window", Fixture.small]
         let result = try await ToolSupport.run(check, arguments)
         try Task.checkCancellation()
-        // Another copy may need a moment to end. Waiting can't hide that this one ended, because a process that starts
-        // later never counts as this one.
+        // Another copy may need a moment to end. Waiting can't hide that this one ended: once a look has shown that,
+        // no later process counts as this one.
         var isOnlyCopy = try own.isOnlyCopy(copy)
         for _ in 0..<50 where !isOnlyCopy {
             try await Task.sleep(for: .milliseconds(100))

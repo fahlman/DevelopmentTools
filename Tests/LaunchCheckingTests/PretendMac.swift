@@ -30,6 +30,8 @@ final class PretendClock: Clock {
 /// A copy of a pretend app. Its times are on the clock, where the launch is at zero.
 @MainActor final class PretendApp: RunningApp {
     let clock: PretendClock
+    /// Which copy this object stands for. Two objects can stand for the same one, whatever numbers they give.
+    private nonisolated let copy: UUID
     let processIdentifier: pid_t
     var bundleIdentifier: String? = "an.app"
     var finishesLaunching = Duration.milliseconds(300)
@@ -38,15 +40,23 @@ final class PretendClock: Clock {
     var quitsWhenAsked = true, endsWhenForced = true
     /// How long after it was asked it ends.
     var takesToQuit = Duration.zero
+    /// Whether a quit request is delivered to it.
+    var getsRequest = true
+    /// How long after a request that isn't delivered it ends by itself, or nil for never.
+    var endsUnasked: Duration?
     var windows: [(opens: Duration, window: Window)] = []
+    /// When a request was delivered to it.
     private var asked: Duration?
-    var wasAsked: Bool { asked != nil }
-    private(set) var wasForced = false
+    /// What the check has tried, whether or not that reached it.
+    private(set) var wasAsked = false, wasForced = false
 
-    init(_ clock: PretendClock, process: pid_t = 100) {
+    init(_ clock: PretendClock, process: pid_t = 100, sameCopyAs other: PretendApp? = nil) {
         self.clock = clock
         processIdentifier = process
+        copy = other?.copy ?? UUID()
     }
+
+    nonisolated static func == (left: PretendApp, right: PretendApp) -> Bool { left.copy == right.copy }
 
     var isFinishedLaunching: Bool { clock.now.time >= finishesLaunching }
     var isTerminated: Bool {
@@ -55,7 +65,16 @@ final class PretendClock: Clock {
         if let asked, quitsWhenAsked, now >= asked + takesToQuit { return true }
         return ends.map { now >= $0 } ?? false
     }
-    func terminate() -> Bool { asked = asked ?? clock.now.time; return true }
+    func terminate() -> Bool {
+        wasAsked = true
+        let now = clock.now.time
+        if getsRequest {
+            asked = asked ?? now
+        } else if let endsUnasked {
+            ends = now + endsUnasked
+        }
+        return getsRequest
+    }
     func forceTerminate() -> Bool { wasForced = true; return true }
 }
 
@@ -89,9 +108,10 @@ enum BadList: CaseIterable {
     /// Whether a launch has started the app. One that macOS refused hasn't.
     private var isRunning = false
 
-    init(oversleeps: Duration = .zero) {
+    /// `process` is the number that macOS gives for the launched app.
+    init(oversleeps: Duration = .zero, process: pid_t = 100) {
         clock = PretendClock(oversleeps: oversleeps)
-        app = PretendApp(clock)
+        app = PretendApp(clock, process: process)
     }
 
     func launch(_ url: URL, arguments: [String]) async throws -> PretendApp {
@@ -114,7 +134,7 @@ enum BadList: CaseIterable {
         readings += 1
         // Something else always runs too, and a list that is as it should be leaves room.
         var room: [pid_t] = [1] + alreadyRunning
-        if isRunning { room.append(app.processIdentifier) }
+        if isRunning, let process = app.process { room.append(process) }
         var count = room.count
         room += [0, 0]
         if let badList, badList.reading == readings { count = badList.problem == .failed ? 0 : room.count }
