@@ -115,8 +115,8 @@ GitHub runs no checks. On 2026-12-29 its Mac runner with Xcode 27.3 ran macOS
   - **Ends:** when Ryan updates his Mac. The minimum then follows the newest
     release again.
   - **Approved:** by Ryan on 2026-12-24, for every project. His words are
-    private: Claude manager's chat record `03d47831-dfc6-4253-b295-0e2eafbf20b1`,
-    at 2026-12-24T13:59:31Z, kept on his Mac.
+    private: his chat with Claude's cross-project manager, at
+    2026-12-24T13:59:31Z, kept on his Mac.
 - **Secrets:** no tool stores or prints a key, certificate or password.
 - **What stays out:** team codes, the names of certificates, profiles and
   Keychain items, update feed addresses, details of private apps, and folder
