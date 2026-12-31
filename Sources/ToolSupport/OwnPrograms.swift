@@ -14,6 +14,8 @@ package struct OwnProcess: Equatable, Sendable {
 /// macOS can't always say which file a process runs. So what is remembered of a process and what a look has just shown
 /// count for different things. A process that is remembered may still be running until a complete list no longer has
 /// it. But only a look that shows its file now proves that it is still running, or allows asking it to end.
+///
+/// Several tasks can use it at the same time, because each goes only by the look that it has just taken itself.
 @MainActor package final class OwnPrograms<Time: Clock<Duration>> {
     /// A process that nothing has shown to have ended.
     private struct Running {
