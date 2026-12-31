@@ -75,14 +75,22 @@ git init --quiet --bare GIT
 git -C SOURCE --git-dir=GIT --work-tree=SOURCE add --all --force .
 git --git-dir=GIT write-tree
 
-# Build and run
+# Build: when this fails, nothing from BUILD may be run
 swift build --package-path SOURCE --scratch-path BUILD
-"$(swift build --package-path SOURCE --scratch-path BUILD --show-bin-path)/check-launch" ...
+
+# Run: everything comes from that build
+TOOLS="$(swift build --package-path SOURCE --scratch-path BUILD --show-bin-path)"
+"$TOOLS/check-launch" path/to/Example.app --identifier com.example.Example --window 680x460
+
+# Prove the check, whenever the version, the identifier or the size is new (0.1.0 can't, see below)
+"$TOOLS/check-launch-control" --identifier com.example.Example --size 680x460
 ```
 
 - **Run Git without anybody's settings:** with `GIT_CONFIG_NOSYSTEM=1`, and without `HOME`, `XDG_CONFIG_HOME` and every variable whose name starts with `GIT_`. A person's settings can keep a change from showing, such as one in line endings.
 - **A copy that has changed isn't used, and nothing deletes it.** What is in it may be somebody's work. The script says where it is, leaves it as it is and fetches into a new folder beside it.
-- **Prove the check on the app's own values** when the version, the identifier or the size changes: run the [control](#the-control) with them.
+- **Give both paths each time.** Without them, `swift build --show-bin-path` answers for the package in the current folder, which is the app's own or none. With only `--package-path`, it names `SOURCE`'s own build folder, where this build didn't go.
+- **Prove the check on the app's own values,** with the [control](#the-control) from the same build. It shows nothing about another build, or about values that it wasn't given.
+- **Version 0.1.0 can't do that yet.** Its control takes no options and refuses any, with exit status 2. Run without them, it shows that the check can accept and fail on this Mac, for an identifier of the control's own, windows from 360x64 and, for a window that is too small, 2000x2000. It doesn't show that for the app's identifier or size.
 
 ## Checking a change to these tools
 
@@ -93,13 +101,13 @@ swift build --package-path SOURCE --scratch-path BUILD
 
 ### The control
 
-An app's project runs the control to see that the check can fail for the values that its own check gets. This is for an app whose check is `--identifier com.example.Example --window 680x460`:
+The control shows that the check can fail for the values that an app's own check gets. An app's project runs it [from its own build of these tools](#using-a-tool-in-an-apps-project). In this repository, this is the control for an app whose check is `--identifier com.example.Example --window 680x460`:
 
 ```sh
-"$(swift build --show-bin-path)/check-launch-control" --identifier com.example.Example --size 680x460
+swift build && "$(swift build --show-bin-path)/check-launch-control" --identifier com.example.Example --size 680x460
 ```
 
-`--identifier` is the bundle identifier that the control's small apps get, and `--size` is the size from which a window counts, for either window rule. Without them, the control uses an identifier of its own and 360x64. Version 0.1.0 has neither option.
+`--identifier` is the bundle identifier that the control's small apps get, and `--size` is the size from which a window counts, for either window rule. Without them, the control uses an identifier of its own and 360x64. Each can be given once, and the control refuses a size that the check would refuse.
 
 The control makes small apps in a temporary folder:
 
@@ -111,12 +119,12 @@ The control makes small apps in a temporary folder:
 | `SmallWindows` | Opens two at its launch, one a point too narrow and one a point too short |
 | `OnlyOneCopy` | Allows only a single copy of itself |
 
-- **The check must accept or reject each for the right reason,** first with no other app of the control's running and then while a second copy of one runs, as an installed app does while a new build is checked.
+- **The check must accept or reject each for the right reason.** Four window checks run twice, first with no other app of the control's running and then while a second copy of `NoWindow` runs, as an installed app does while a new build is checked: `--no-window` with `WindowAlways`, `WindowOnReopening` and `NoWindow`, and `--window` with `WindowAlways`. The others run once, beside that second copy: both rules with `SmallWindows`, and `--window` with `NoWindow`. So does the check of `OnlyOneCopy`, where any answer will do that leaves the running copy alone. Before the second copy starts, the check must also fail without a list of windows.
 - **It must refuse** another identifier, the Applications folder and window sizes that are too large to be exact, and open nothing then. For the Applications folder the control names an app that isn't there, so none can open.
 - **It must leave none of the apps running,** also when it is interrupted, and leave alone a copy that it didn't start. A program that only reads the apps' files, as a backup does, must be left running too, even when the control ends that second copy.
 - **Whatever stops the control,** it first ends its apps and that program and makes sure that they have ended, or says that it couldn't. A process it has seen counts as ended only when a complete list of the running processes no longer has it, and as left running only when macOS shows it, at that moment, still running the same file.
 - **On screen:** the apps have no Dock icon, and their windows open behind the others. Most of the time goes to waiting: the check watches for 3 seconds after each opening, and gives up on a window only after 15. What doesn't need the Mac to itself runs at the same time.
-- **With a real app's identifier,** that app can be installed and running. The control's apps leave its saved windows alone, and `OnlyOneCopy` always has an identifier of its own, because macOS chooses which copy answers when such an app is opened again.
+- **With a real app's identifier,** that app can be installed and running. The control's apps leave its saved windows alone, and `OnlyOneCopy` never gets that identifier but a new one in each run, because macOS chooses which copy answers when such an app is opened again.
 
 ## What is where
 

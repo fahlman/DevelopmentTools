@@ -25,25 +25,32 @@ struct Options {
           --size        The size from which a window counts, in points. Without it, 360x64.
         """
 
-    private(set) var identifier = "check-launch-control.fixture"
-    private(set) var size = Size(width: 360, height: 64)
+    let identifier: String
+    let size: Size
 
-    /// Nil when there is a mistake in the command.
+    /// Nil when there is a mistake in the command. Giving an option twice is one: the control would prove only one of
+    /// the two values, and pass.
     init?(_ arguments: [String]) {
+        var identifier: String?, size: Size?
         var rest = arguments[...]
         while let option = rest.popFirst() {
             guard let value = rest.popFirst(), !value.isEmpty, !value.hasPrefix("-") else { return nil }
             switch option {
-            case "--identifier":
+            case "--identifier" where identifier == nil:
                 identifier = value
-            case "--size":
+            case "--size" where size == nil:
                 let sides = value.split(separator: "x", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
-                guard sides.count == 2, sides.allSatisfy({ $0 > 0 }) else { return nil }
+                // A window's size is a floating-point one, and the check refuses a side that it can't hold exactly.
+                guard sides.count == 2, sides.allSatisfy({ $0 > 0 && Int(exactly: Double($0)) == $0 }) else {
+                    return nil
+                }
                 size = Size(width: sides[0], height: sides[1])
             default:
                 return nil
             }
         }
+        self.identifier = identifier ?? "check-launch-control.fixture"
+        self.size = size ?? Size(width: 360, height: 64)
     }
 }
 
@@ -302,9 +309,11 @@ struct Fixtures {
         let onReopening = try await make("WindowOnReopening", identifier, showing: [options.size], at: "reopen")
         let never = try await make("NoWindow", identifier)
         let tooSmall = try await make("SmallWindows", identifier, showing: [narrower, shorter], at: "launch")
-        // With an identifier that no other app has. When this one is opened while it runs, macOS picks the copy that
-        // answers, and that must never be somebody's real app.
-        let onlyOneCopy = try await make("OnlyOneCopy", "check-launch-control.only-one-copy", allowsOneCopy: true)
+        // With an identifier that no other app has, whatever `--identifier` says: it is new in each run, as the name of
+        // the folder is. When this app is opened while it runs, macOS picks the copy that answers, and that must never
+        // be somebody's real app or another of the control's.
+        let onlyOneCopy = try await make("OnlyOneCopy", "\(folder.lastPathComponent).only-one-copy",
+                                         allowsOneCopy: true)
         return Fixtures(always: always, onReopening: onReopening, never: never,
                         elsewhere: try copy(never, into: "Elsewhere"), neverWaiting: try copy(never, into: "Waiting"),
                         tooSmall: tooSmall, tooSmallWaiting: try copy(tooSmall, into: "Waiting"),

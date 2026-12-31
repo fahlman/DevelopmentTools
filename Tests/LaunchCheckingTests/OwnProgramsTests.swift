@@ -143,6 +143,8 @@ struct OwnProgramsTests {
             let others = try own.copies(of: "/own/other")
             #expect(others.map(\.process) == [101])
         }
+        // It keeps `own`, which keeps `mac`.
+        defer { mac.beforeLook = nil }
         try await own.endCopies(of: "/own/app", sparing: reader)
         #expect(mac.clock.now.time == .seconds(4))
         #expect(mac.asked == [100])
