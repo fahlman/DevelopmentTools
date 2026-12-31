@@ -1,5 +1,6 @@
 // The control for check-launch: shows on this Mac that the check accepts what it should and, above all, that it can
-// fail. See README.md. It takes about a minute and opens small apps, so it needs a desktop session.
+// fail. See README.md. It takes about 40 seconds and opens small apps, so it needs a desktop session whose display is
+// awake.
 //
 // Exits 0 only when every check below went as it should, and 2 for a mistake in the command.
 import Foundation

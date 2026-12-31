@@ -48,8 +48,9 @@ Run these from the repository's top folder. Build output stays in `.build/`.
 | Launch a tool | `"$(swift build --show-bin-path)/check-launch"`, with the arguments the [README](README.md#check-launch) gives |
 | Release | None yet. See [Releases](#releases). |
 
-The control needs a logged-in desktop. It opens small windows behind the others
-for about a minute, so it counts as screen use.
+The control needs a logged-in desktop whose display is awake; a locked one will
+do. It opens small windows behind the others for about 40 seconds, so it counts
+as screen use.
 
 ## Checks
 

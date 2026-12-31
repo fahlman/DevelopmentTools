@@ -35,6 +35,7 @@ The exit status is 0 when all of that held, 1 when it didn't, and 2 for a mistak
 - It refuses an app in the Applications folder, whatever path leads there, and opens nothing. Only from that folder does macOS let an app turn on or replace its system extension, and replacing a VPN's extension drops its connections. Check a copy in another folder, such as the build folder.
 - It needs a logged-in desktop session. Without one, macOS gives no list of windows, and the check fails instead of passing without having looked. A locked Mac is fine, because a window counts on or off screen.
 - For the same reason, `--window` also passes when an app makes its window but never shows it. The message says whether the window was on screen, so look there when that matters.
+- The display must be awake. While it sleeps, macOS lists windows at about 90% of their size, so a window that breaks the rule could pass for a small panel. The check then opens nothing and fails, and it also fails when the display falls asleep on the way. When nobody is at the Mac, wake the display first and keep it awake, as `caffeinate -d -u -t 300 &` does for 5 minutes, and give it a few seconds. That doesn't unlock the Mac. **Version 0.1.0 doesn't notice a sleeping display,** so there this is up to the app's script.
 - Nobody should open the app's windows by hand while a `--no-window` check runs.
 - It looks for windows only after the app has finished launching, and then about every 250 milliseconds. So it can miss a window that opens and closes again between two looks.
 - Other copies of the app may be running, such as an installed one. The check looks only at the copy it launched. It notes which processes are running before each opening, and never quits one of those, even if macOS answers with it. When macOS gives no complete list of them, the check opens nothing and fails. It also fails when macOS answers with a copy that has no process number, and leaves that copy alone, because nothing shows that the check started it.
@@ -56,7 +57,7 @@ The tree is Git's one name for all the files of a commit, which `git rev-parse C
 The app's own script holds the commit and the tree, and does this:
 
 1. **Fetch** that one commit into a new folder outside the project, such as one in the person's Caches folder that is named for the commit. That needs no sign-in, and only the first run needs the network.
-2. **Compare** before every use, also right after fetching: name all the files in that folder again, in a new, empty repository, and require the tree. `HEAD` and `git status` can't show that nothing has changed, because they leave out files that Git is told to ignore or to take as unchanged.
+2. **Compare** before every use, also right after fetching: name all the files in that folder again, in a new, empty repository, and require the tree. `HEAD` and `git status` can't show that nothing has changed, because they leave out files that Git is told to ignore or to take as unchanged. The tree can't show an empty folder or what is in a folder named `.git`, but Swift builds nothing from either.
 3. **Build** into another folder, so that nothing the build makes counts as a change.
 4. **Run** the tool from there. Its exit status is the answer.
 
@@ -88,7 +89,7 @@ swift build --package-path SOURCE --scratch-path BUILD
 | Command | Shows | Needs the desktop |
 | --- | --- | --- |
 | `swift test -Xswiftc -warnings-as-errors` | Everything builds without warnings, the check's rules hold against a pretend app and clock, and the helpers work | No |
-| `swift build && "$(swift build --show-bin-path)/check-launch-control"` | The real check accepts what it should on this Mac and, above all, can fail | Yes, for about a minute |
+| `swift build && "$(swift build --show-bin-path)/check-launch-control"` | The real check accepts what it should on this Mac and, above all, can fail | Yes, with the display awake, for about 40 seconds |
 
 ### The control
 

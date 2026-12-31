@@ -45,6 +45,8 @@ extension CGSize {
     func processes() throws -> Set<pid_t>
     /// The process's ordinary windows, or nil when there is no list to look in.
     func windows(of process: pid_t) -> [Window]?
+    /// Whether the display sleeps. macOS then lists windows smaller than they are.
+    var isDisplayAsleep: Bool { get }
 }
 
 /// This Mac.
@@ -93,6 +95,8 @@ package struct MacDesktop: Desktop {
             return Window(size: frame.size, onScreen: window[kCGWindowIsOnscreen as String] as? Bool ?? false)
         }
     }
+
+    package var isDisplayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     /// Opens an app without bringing it forward, listing it among the recent ones or showing an alert when it can't be
     /// opened. An alert would stay on the person's screen, and the check would wait until somebody dismissed it.
