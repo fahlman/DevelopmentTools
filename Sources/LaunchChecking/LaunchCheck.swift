@@ -60,6 +60,7 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
             throw Failure("\(path) has no bundle identifier.")
         }
         guard found == identifier else { throw Failure("\(path) is \(found), not \(identifier).") }
+        try expectDisplayAwake()
         let alreadyRunning = try desktop.processes()
         let app: Mac.App
         do { app = try await desktop.launch(options.app, arguments: arguments) } catch {
@@ -194,6 +195,7 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
                               + "That isn't a pass: it looked at nothing. macOS gives no window list outside a desktop "
                               + "session.")
             }
+            try expectDisplayAwake()
             let now = clock.now
             let window = windows.first { $0.isAtLeast(minimum) }
             if window != nil || copy.app.isTerminated || now >= deadline {
@@ -201,6 +203,14 @@ package struct LaunchCheck<Mac: Desktop, Time: Clock<Duration>> {
             }
             try await sleep(.milliseconds(250), orUntil: deadline)
         }
+    }
+
+    /// The rules go by the sizes in macOS's window list. While the display sleeps, that list isn't to be trusted: macOS
+    /// 27.3 gave a 680 by 460 window as 613 by 415. So a window that breaks a rule could count as a small panel.
+    @MainActor private func expectDisplayAwake() throws {
+        guard desktop.isDisplayAsleep else { return }
+        throw Failure("The display is asleep. macOS then lists windows smaller than they are, so the check can't go by "
+                      + "their sizes. Wake the display and keep it awake.")
     }
 
     /// Sleeps this long, but not past the deadline.

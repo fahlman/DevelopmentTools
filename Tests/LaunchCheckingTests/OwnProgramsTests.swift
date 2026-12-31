@@ -26,6 +26,8 @@ struct PretendProgram {
     var more: [PretendProgram] = []
     /// While reading the list of processes fails.
     var listFails: Range<Duration>?
+    /// What another task does with the tool's own programs before each look, while the one that looks slept.
+    var beforeLook: (() throws -> Void)?
     private(set) var asked: Set<pid_t> = []
     /// What the tool reported next to the failure of its work.
     var reports: [String] = []
@@ -36,6 +38,12 @@ struct PretendProgram {
     var readerIsAlive: Bool { reader.runs(at: clock.now.time) }
 
     func look() throws -> Snapshot {
+        if let other = beforeLook {
+            // It looks too, and nothing comes before that.
+            beforeLook = nil
+            defer { beforeLook = other }
+            try other()
+        }
         let now = clock.now.time
         if let listFails, listFails.contains(now) { throw Failure("on purpose") }
         let running = ([app, reader] + more).filter { $0.runs(at: now) }
@@ -125,6 +133,24 @@ struct OwnProgramsTests {
         mac.listFails = Duration.milliseconds(500) ..< Duration.milliseconds(800)
         try await own.expectNoCopies(of: "/own/app")
         #expect(mac.clock.now.time == .milliseconds(1_800))
+    }
+
+    @Test("A wait goes by its own looks and its own program, whatever another task looks for meanwhile")
+    func otherTaskLooks() async throws {
+        mac.app.ends = .seconds(3)
+        mac.more = [PretendProgram(process: 101, path: "/own/other")]
+        mac.beforeLook = { [own] in
+            let others = try own.copies(of: "/own/other")
+            #expect(others.map(\.process) == [101])
+        }
+        // It keeps `own`, which keeps `mac`.
+        defer { mac.beforeLook = nil }
+        try await own.endCopies(of: "/own/app", sparing: reader)
+        #expect(mac.clock.now.time == .seconds(4))
+        #expect(mac.asked == [100])
+        await #expect(throws: unconfirmed("Not known to have ended: process 101.")) {
+            try await own.expectNoCopies(of: "/own/other")
+        }
     }
 
     // MARK: What counts as ended

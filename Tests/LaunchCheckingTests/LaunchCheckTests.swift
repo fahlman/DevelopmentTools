@@ -11,6 +11,8 @@ private func sized(_ width: Int, _ height: Int, onScreen: Bool = true) -> Window
     Window(size: CGSize(width: width, height: height), onScreen: onScreen)
 }
 
+private let displayAsleep = "The display is asleep. macOS then lists windows smaller than they are, so the check can't "
+    + "go by their sizes. Wake the display and keep it awake."
 private let noProcessList = "macOS gave no complete list of the running processes, so one of them could be missed."
 
 private func mayStillRun(_ process: Int) -> String {
@@ -272,6 +274,22 @@ struct LaunchCheckTests {
         mac.app.windows = [(.zero, sized(800, 600))]
         #expect(try await mac.failure(rule)?.hasPrefix("The check got no window list") == true)
         #expect(mac.app.wasAsked)
+    }
+
+    @Test("While the display sleeps, nothing is launched", arguments: [window, noWindow])
+    func sleepingDisplay(rule: WindowRule) async throws {
+        mac.displaySleeps = .zero
+        #expect(try await mac.failure(rule) == displayAsleep)
+        #expect(mac.launches == 0)
+    }
+
+    @Test("A display that falls asleep stops the check, which would have passed, and the app is quit",
+          arguments: [(window, 1), (noWindow, 1), (noWindow, 5)])
+    func displayFallsAsleep(rule: WindowRule, sleeps: Int) async throws {
+        if rule == window { mac.app.windows = [(.seconds(2), sized(680, 460))] }
+        mac.displaySleeps = .seconds(sleeps)
+        #expect(try await mac.failure(rule) == displayAsleep)
+        #expect(mac.app.wasAsked && mac.openings == (sleeps < 3 ? 0 : 1))
     }
 
     @Test("A bundle without the expected identifier is never launched")

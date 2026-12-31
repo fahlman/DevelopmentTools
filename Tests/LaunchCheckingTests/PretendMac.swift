@@ -99,6 +99,8 @@ enum BadList: CaseIterable {
     /// Which reading of the process list goes wrong, and how. The first comes before the launch, and the second before
     /// the app is opened again.
     var badList: (reading: Int, problem: BadList)?
+    /// When the display falls asleep, if it does.
+    var displaySleeps: Duration?
     /// Interrupts the check, as Control-C does, once it has launched the app.
     var interruptsCheck = false
     private(set) var launches = 0, openings = 0
@@ -146,6 +148,8 @@ enum BadList: CaseIterable {
         guard process == app.processIdentifier else { return [] }
         return app.windows.filter { $0.opens <= clock.now.time }.map(\.window)
     }
+
+    var isDisplayAsleep: Bool { displaySleeps.map { $0 <= clock.now.time } ?? false }
 
     /// Runs the launch check on an app bundle with this identifier, or with none. `information` goes into its
     /// Info.plist too, and `framework` is one that it carries.
