@@ -44,11 +44,12 @@ Run these from the repository's top folder. Build output stays in `.build/`.
 | Build | `swift build` |
 | Test | `swift test -Xswiftc -warnings-as-errors` |
 | Check `check-launch` on a real Mac, with its control | `swift build && "$(swift build --show-bin-path)/check-launch-control"` |
+| The same, with an app's identifier and window size | Add `--identifier` and `--size`, as the [README](README.md#the-control) shows |
 | Launch a tool | `"$(swift build --show-bin-path)/check-launch"`, with the arguments the [README](README.md#check-launch) gives |
 | Release | None yet. See [Releases](#releases). |
 
 The control needs a logged-in desktop. It opens small windows behind the others
-for a minute or two, so it counts as screen use.
+for about a minute, so it counts as screen use.
 
 ## Checks
 
@@ -127,6 +128,8 @@ GitHub runs no checks. On 2026-12-29 its Mac runner with Xcode 27.3 ran macOS
   publish under this license comes in, and nothing from a GPL project. No other
   project's Git history is imported.
 - **Versions:** an app uses one exact version of these tools, never a branch,
-  and moves to another only in its own reviewed change. How an app fetches and
-  builds that version is settled with the first app that uses one.
+  and moves to another only in its own reviewed change. The
+  [README](README.md#using-a-tool-in-an-apps-project) says how it fetches and
+  builds that version, and lists each version's commit and tree. A new version's
+  row is added after its tag, in a change of its own.
 - **License:** MIT, in [LICENSE](LICENSE). Another license is Ryan's decision.

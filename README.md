@@ -43,14 +43,79 @@ The exit status is 0 when all of that held, 1 when it didn't, and 2 for a mistak
 - Control-C, SIGTERM or a closed terminal window stops the check, which still quits the app.
 - It can't see a menu bar icon, or the app's exit status.
 
+## Using a tool in an app's project
+
+An app uses one exact version, named by its commit, never by a tag or a branch, which can move. It moves to another version only in its own reviewed change.
+
+| Version | Commit | Tree |
+| --- | --- | --- |
+| 0.1.0 | `0bccbc8ed4aa36c04034c6ccb513e2f52a9327b7` | `f69e02557f2de73f6b372648b2a01de8e81d09be` |
+
+The tree is Git's one name for all the files of a commit, which `git rev-parse COMMIT^{tree}` prints. The same files always have the same tree, and an extra, missing or changed one gives another. A version is listed here after it is tagged, so look at this README on `main`.
+
+The app's own script holds the commit and the tree, and does this:
+
+1. **Fetch** that one commit into a new folder outside the project, such as one in the person's Caches folder that is named for the commit. That needs no sign-in, and only the first run needs the network.
+2. **Compare** before every use, also right after fetching: name all the files in that folder again, in a new, empty repository, and require the tree. `HEAD` and `git status` can't show that nothing has changed, because they leave out files that Git is told to ignore or to take as unchanged.
+3. **Build** into another folder, so that nothing the build makes counts as a change.
+4. **Run** the tool from there. Its exit status is the answer.
+
+These are the commands. `SOURCE`, `GIT` and `BUILD` stand for full paths, and `GIT` for a new folder in each step, which nothing needs afterwards.
+
+```sh
+# Fetch
+mkdir -p SOURCE
+git init --quiet --bare GIT
+git --git-dir=GIT fetch --quiet --depth 1 https://github.com/fahlman/DevelopmentTools.git COMMIT
+git --git-dir=GIT --work-tree=SOURCE checkout --quiet --detach COMMIT
+
+# Compare: every command must succeed, and the last one must print the tree
+git init --quiet --bare GIT
+git -C SOURCE --git-dir=GIT --work-tree=SOURCE add --all --force .
+git --git-dir=GIT write-tree
+
+# Build and run
+swift build --package-path SOURCE --scratch-path BUILD
+"$(swift build --package-path SOURCE --scratch-path BUILD --show-bin-path)/check-launch" ...
+```
+
+- **Run Git without anybody's settings:** with `GIT_CONFIG_NOSYSTEM=1`, and without `HOME`, `XDG_CONFIG_HOME` and every variable whose name starts with `GIT_`. A person's settings can keep a change from showing, such as one in line endings.
+- **A copy that has changed isn't used, and nothing deletes it.** What is in it may be somebody's work. The script says where it is, leaves it as it is and fetches into a new folder beside it.
+- **Prove the check on the app's own values** when the version, the identifier or the size changes: run the [control](#the-control) with them.
+
 ## Checking a change to these tools
 
 | Command | Shows | Needs the desktop |
 | --- | --- | --- |
 | `swift test -Xswiftc -warnings-as-errors` | Everything builds without warnings, the check's rules hold against a pretend app and clock, and the helpers work | No |
-| `swift build && "$(swift build --show-bin-path)/check-launch-control"` | The real check accepts what it should on this Mac and, above all, can fail | Yes, for a minute or two |
+| `swift build && "$(swift build --show-bin-path)/check-launch-control"` | The real check accepts what it should on this Mac and, above all, can fail | Yes, for about a minute |
 
-The control makes four small apps in a temporary folder: one always opens a window, one opens it only when it is opened again, one never does, and one allows only a single copy of itself. The check must accept or reject each for the right reason, refuse the Applications folder (the control names an app that isn't there, so none can open) and window sizes that are too large to be exact, leave none of the apps running, quit the app even when it is interrupted, and leave alone another copy that it didn't start. A program that only reads the apps' files, as a backup does, must be left running too, even when the control ends that other copy. Whatever stops the control, it first ends its apps and that program and makes sure that they have ended, or says that it couldn't. A process it has seen counts as ended only when a complete list of the running processes no longer has it, and as left running only when macOS shows it, at that moment, still running the same file. The apps have no Dock icon, and their windows open behind the others.
+### The control
+
+An app's project runs the control to see that the check can fail for the values that its own check gets. This is for an app whose check is `--identifier com.example.Example --window 680x460`:
+
+```sh
+"$(swift build --show-bin-path)/check-launch-control" --identifier com.example.Example --size 680x460
+```
+
+`--identifier` is the bundle identifier that the control's small apps get, and `--size` is the size from which a window counts, for either window rule. Without them, the control uses an identifier of its own and 360x64. Version 0.1.0 has neither option.
+
+The control makes small apps in a temporary folder:
+
+| App | What it does |
+| --- | --- |
+| `WindowAlways` | Opens a window of exactly the size at its launch |
+| `WindowOnReopening` | Opens such a window only when it is opened again |
+| `NoWindow` | Never opens a window |
+| `SmallWindows` | Opens two at its launch, one a point too narrow and one a point too short |
+| `OnlyOneCopy` | Allows only a single copy of itself |
+
+- **The check must accept or reject each for the right reason,** first with no other app of the control's running and then while a second copy of one runs, as an installed app does while a new build is checked.
+- **It must refuse** another identifier, the Applications folder and window sizes that are too large to be exact, and open nothing then. For the Applications folder the control names an app that isn't there, so none can open.
+- **It must leave none of the apps running,** also when it is interrupted, and leave alone a copy that it didn't start. A program that only reads the apps' files, as a backup does, must be left running too, even when the control ends that second copy.
+- **Whatever stops the control,** it first ends its apps and that program and makes sure that they have ended, or says that it couldn't. A process it has seen counts as ended only when a complete list of the running processes no longer has it, and as left running only when macOS shows it, at that moment, still running the same file.
+- **On screen:** the apps have no Dock icon, and their windows open behind the others. Most of the time goes to waiting: the check watches for 3 seconds after each opening, and gives up on a window only after 15. What doesn't need the Mac to itself runs at the same time.
+- **With a real app's identifier,** that app can be installed and running. The control's apps leave its saved windows alone, and `OnlyOneCopy` always has an identifier of its own, because macOS chooses which copy answers when such an app is opened again.
 
 ## What is where
 
